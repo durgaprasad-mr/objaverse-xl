@@ -4,6 +4,7 @@ import json
 import multiprocessing
 import os
 import shutil
+import stat
 import subprocess
 import tarfile
 import tempfile
@@ -33,6 +34,20 @@ FILE_EXTENSIONS = [
     ".abc",
     ".blend",
 ]
+
+
+def _retry_readonly_unlink(unlink, path, exc_info):
+    """Retry removal of a read-only Git file, which Windows refuses to delete."""
+    error = exc_info[1]
+    if unlink is not os.unlink or not isinstance(error, PermissionError):
+        raise error
+
+    mode = os.lstat(path).st_mode
+    if not stat.S_ISREG(mode) or mode & stat.S_IWRITE:
+        raise error
+
+    os.chmod(path, mode | stat.S_IWRITE)
+    unlink(path)
 
 
 class GitHubDownloader(ObjaverseSource):
@@ -319,7 +334,9 @@ class GitHubDownloader(ObjaverseSource):
                 json.dump(file_hashes, f, indent=2)
 
             # remove the .git directory
-            shutil.rmtree(os.path.join(target_directory, ".git"))
+            shutil.rmtree(
+                os.path.join(target_directory, ".git"), onerror=_retry_readonly_unlink
+            )
 
             if save_repo_format is None:
                 # remove the paths, since it's not downloaded
